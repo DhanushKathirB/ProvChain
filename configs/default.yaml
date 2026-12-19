@@ -1,0 +1,42 @@
+window:
+  width_s: 300
+  histogram_width_s: 900
+
+motifs:
+  min_support_frac: 0.01
+  min_support_abs: 5
+  max_len_seq: 6
+  gap_s: 60
+  max_edges_graph: 4
+  max_nodes_graph: 4
+  span_s: 60
+  fanout_cap: 50
+  max_patterns_per_type: 5000
+  min_days: 2
+  closed_only: true
+
+scoring:
+  alpha: 0.5
+  lambda_novelty: 1.0
+  sparse_type_min_units: 20
+  sparse_type_penalty: 1.0
+  aggregation: max
+
+calibration:
+  budgets: [5, 10, 25, 50, 100, 250]
+  default_budget: 25
+
+chains:
+  depth: 5
+  max_span_s: 3600
+  beta: 2.0
+  hub_label_frac: 0.20
+  hub_degree_pct: 99.9
+  min_alerts: 2
+  top_k: 20
+  max_expanded_nodes: 5000
+
+runtime:
+  seed: 0
+  duckdb_memory_limit: 8GB
+  workers: 4

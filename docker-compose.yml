@@ -1,0 +1,41 @@
+services:
+  api:
+    build:
+      context: .
+      dockerfile: docker/api.Dockerfile
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      PROVCHAIN_CONFIG: ${PROVCHAIN_CONFIG:-configs/default.yaml}
+      PROVCHAIN_DATA_DIR: /app/data
+      PROVCHAIN_ARTIFACTS_DIR: /app/artifacts
+      PROVCHAIN_REGISTRY_PATH: /app/artifacts/registry.duckdb
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./data:/app/data
+      - ./artifacts:/app/artifacts
+
+  web:
+    build:
+      context: .
+      dockerfile: docker/web.Dockerfile
+      target: dev
+    environment:
+      VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://localhost:8000/api/v1}
+    ports:
+      - "5173:5173"
+    depends_on:
+      - api
+
+  web-prod:
+    build:
+      context: .
+      dockerfile: docker/web.Dockerfile
+      target: prod
+    profiles: ["prod"]
+    ports:
+      - "80:80"
+    depends_on:
+      - api

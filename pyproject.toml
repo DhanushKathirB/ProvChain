@@ -63,6 +63,10 @@ disallow_any_unimported = true
 mypy_path = "src"
 packages = ["provchain"]
 
+[[tool.mypy.overrides]]
+module = ["pyarrow", "pyarrow.*"]
+ignore_missing_imports = true
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra --strict-markers"

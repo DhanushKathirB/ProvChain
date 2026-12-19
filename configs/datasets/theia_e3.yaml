@@ -1,0 +1,80 @@
+dataset: theia_e3
+manifest_hash: eb141949d6f27aece354ec879d8340187715d05d89e45cb15fa652faa3a577c9
+os_family: linux
+edge_direction: information_flow
+event_table:
+  table: event_table
+  node_type: null
+  columns:
+    src_node: src_node
+    dst_node: dst_node
+    src_index_id: src_index_id
+    dst_index_id: dst_index_id
+    operation: operation
+    event_uuid: event_uuid
+    timestamp_rec: timestamp_rec
+    record_id: _id
+  extra_columns: []
+  raw_types:
+    src_node: character varying
+    src_index_id: character varying
+    operation: character varying
+    dst_node: character varying
+    dst_index_id: character varying
+    event_uuid: character varying
+    timestamp_rec: bigint
+    _id: integer
+node_tables:
+  file_node_table:
+    table: file_node_table
+    node_type: file
+    columns:
+      node_id: hash_id
+      node_uuid: node_uuid
+      index_id: index_id
+      hash_id: hash_id
+      path_name: path
+    extra_columns: []
+    raw_types:
+      node_uuid: character varying
+      hash_id: character varying
+      path: character varying
+      index_id: bigint
+  netflow_node_table:
+    table: netflow_node_table
+    node_type: netflow
+    columns:
+      node_id: hash_id
+      node_uuid: node_uuid
+      index_id: index_id
+      hash_id: hash_id
+      remote_ip: dst_addr
+      remote_port: dst_port
+      local_ip: src_addr
+      local_port: src_port
+    extra_columns: []
+    raw_types:
+      node_uuid: character varying
+      hash_id: character varying
+      src_addr: character varying
+      src_port: character varying
+      dst_addr: character varying
+      dst_port: character varying
+      index_id: bigint
+  subject_node_table:
+    table: subject_node_table
+    node_type: subject
+    columns:
+      node_id: hash_id
+      node_uuid: node_uuid
+      index_id: index_id
+      hash_id: hash_id
+      path_name: path
+      cmdline: cmd
+    extra_columns: []
+    raw_types:
+      node_uuid: character varying
+      hash_id: character varying
+      path: character varying
+      cmd: character varying
+      index_id: bigint

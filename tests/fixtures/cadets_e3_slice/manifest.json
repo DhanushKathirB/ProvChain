@@ -1,0 +1,142 @@
+{
+  "format_version": 1,
+  "database": "cadets_e3",
+  "source": "real_slice:cadets_e3:2018-04-06:limit=20000",
+  "collation": "en_US.utf8",
+  "exported_at": "2026-11-26T01:58:53+00:00",
+  "tables": {
+    "event_table": {
+      "files": [
+        "part-2018-04-06.parquet"
+      ],
+      "order": "ORDER BY timestamp_rec, event_uuid",
+      "tie_order": "uuid_upper",
+      "num_rows": 20000,
+      "columns": [
+        [
+          "src_node",
+          "character varying"
+        ],
+        [
+          "src_index_id",
+          "character varying"
+        ],
+        [
+          "operation",
+          "character varying"
+        ],
+        [
+          "dst_node",
+          "character varying"
+        ],
+        [
+          "dst_index_id",
+          "character varying"
+        ],
+        [
+          "event_uuid",
+          "character varying"
+        ],
+        [
+          "timestamp_rec",
+          "bigint"
+        ],
+        [
+          "_id",
+          "integer"
+        ]
+      ]
+    },
+    "file_node_table": {
+      "files": [
+        "part-00000.parquet"
+      ],
+      "order": "physical",
+      "num_rows": 1314,
+      "columns": [
+        [
+          "node_uuid",
+          "character varying"
+        ],
+        [
+          "hash_id",
+          "character varying"
+        ],
+        [
+          "path",
+          "character varying"
+        ],
+        [
+          "index_id",
+          "bigint"
+        ]
+      ]
+    },
+    "netflow_node_table": {
+      "files": [
+        "part-00000.parquet"
+      ],
+      "order": "physical",
+      "num_rows": 30,
+      "columns": [
+        [
+          "node_uuid",
+          "character varying"
+        ],
+        [
+          "hash_id",
+          "character varying"
+        ],
+        [
+          "src_addr",
+          "character varying"
+        ],
+        [
+          "src_port",
+          "character varying"
+        ],
+        [
+          "dst_addr",
+          "character varying"
+        ],
+        [
+          "dst_port",
+          "character varying"
+        ],
+        [
+          "index_id",
+          "bigint"
+        ]
+      ]
+    },
+    "subject_node_table": {
+      "files": [
+        "part-00000.parquet"
+      ],
+      "order": "physical",
+      "num_rows": 150,
+      "columns": [
+        [
+          "node_uuid",
+          "character varying"
+        ],
+        [
+          "hash_id",
+          "character varying"
+        ],
+        [
+          "path",
+          "character varying"
+        ],
+        [
+          "cmd",
+          "character varying"
+        ],
+        [
+          "index_id",
+          "bigint"
+        ]
+      ]
+    }
+  }
+}

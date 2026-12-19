@@ -1,4 +1,4 @@
-"""Unit tests for the ProvChain Typer CLI (Phase 1)."""
+"""Unit tests for the ProvChain Typer CLI (Phase 2)."""
 
 from __future__ import annotations
 
@@ -48,9 +48,6 @@ def test_config_validate_fails_for_missing_file(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("args", "expected_phase"),
     [
-        (["data", "download", "--datasets", "cadets_e3"], "Phase 2"),
-        (["data", "profile", "cadets_e3"], "Phase 2"),
-        (["data", "validate", "cadets_e3"], "Phase 2"),
         (["run", "--dataset", "cadets_e3"], "Phase 3"),
         (["api"], "Phase 4"),
         (["stream", "--dataset", "cadets_e3"], "Phase 6"),

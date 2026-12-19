@@ -64,7 +64,7 @@ mypy_path = "src"
 packages = ["provchain"]
 
 [[tool.mypy.overrides]]
-module = ["pyarrow", "pyarrow.*"]
+module = ["pyarrow", "pyarrow.*", "igraph"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

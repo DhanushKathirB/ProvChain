@@ -1,7 +1,7 @@
 # Data and derived artifacts (never commit)
-data/
-artifacts/
-third_party/
+/data/
+/artifacts/
+/third_party/
 
 # Secrets
 .env
@@ -27,6 +27,7 @@ web/dist/
 web/coverage/
 web/playwright-report/
 web/test-results/
+*.tsbuildinfo
 npm-debug.log*
 
 # OS / Editor

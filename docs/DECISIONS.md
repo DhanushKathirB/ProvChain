@@ -36,3 +36,18 @@ Every deviation from `docs/MASTER_SPEC.md` and every major architectural decisio
 - **Context**: Section 13 (Phase 1) lists `setup lint typecheck test api web reproduce report`; Section 15 and Phases 6/8 also reference `test-all` and `docs-check`. The `web/` package uses Vite, TypeScript strict, React 18, Tailwind CSS, TanStack Query, React Router, ESLint, and Vitest.
 - **Decision**: Define all requested targets in `Makefile`. Unbuilt lifecycle targets (`api`, `reproduce`, `report`, `docs-check`) delegate to the CLI or fail loudly with an explicit non-zero exit message naming their target phase rather than pretending to succeed.
 - **Consequences**: Avoids false green validations while keeping the top-level entry points stable across phases.
+
+## ADR-006: `hash_id` is the event join key; `node_uuid` is the ground-truth join key
+
+- **Date**: 2026-12-19 (Phase 2)
+- **Context**: Inspection of the downloaded `pidsmaker/datasets` Parquet files for `cadets_e3` and `theia_e3` proved that `event_table.src_node` and `event_table.dst_node` contain SHA-256 `hash_id` values (10,000/10,000 `EVENT_READ` sample match on `hash_id` and `index_id`, 0/10,000 match on `node_uuid`), whereas the Orthrus ground-truth CSVs ship `node_uuid` (plus `index_id`). Across all three node tables, `hash_id`, `node_uuid`, and `index_id` are 100% unique (2,682,632/2,682,632 in `cadets_e3`; 1,258,362/1,258,362 in `theia_e3`).
+- **Decision**: Map canonical `node_id` to `hash_id` for event/graph joins while projecting `node_uuid` separately in `all_nodes`. `load_and_join_ground_truth` joins CSV UUIDs against `all_nodes.node_uuid`, verifies `node_type` and `index_id` agreement (raising `GroundTruthAmbiguityError` on any mismatch or duplicate), and returns canonical `hash_id` values in `malicious_nodes` alongside `malicious_uuids`.
+- **Consequences**: Unambiguous 1:1 mapping between raw events, node tables, and read-only Orthrus ground truth.
+
+## ADR-007: `subject.cmd` argv[0] fallback when `subject.path` is null
+
+- **Date**: 2026-12-19 (Phase 2)
+- **Context**: Empirical scan of `cadets_e3/subject_node_table` showed `path` is null on **224,146 / 224,146 rows (100%)**, while `cmd` is populated on 100% of rows (e.g., `python2.7`, `master`, `nginx`). In `theia_e3`, both `path` and `cmd` are 0% null. Meanwhile, `cadets_e3/file_node_table` has `path` null on 2,260,767 / 2,303,164 rows (98.16%), which has no fallback column and stays `file:UNK`.
+- **Decision**: Update `abstract_process` to fall back to the first whitespace-delimited token (`argv[0]`) of `cmdline` only when `path_name` is missing/null (consistent with PIDSMaker's `auto_label` precedence). Never fabricate missing file paths; leave null file paths as `file:UNK` and flag the >20% UNK rate in the data-quality report and `docs/LIMITATIONS.md`.
+- **Consequences**: Process types remain informative on `CADETS_E3` (`FreeBSD`) while file-path incompleteness is measured and reported honestly.
+

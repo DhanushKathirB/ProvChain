@@ -4,17 +4,19 @@
 
 The repository directory `/home/dk5/academics/projects/provchain` was empty (no files, no `.git` history).
 
-## Current Status (after Phase 1)
+## Current Status (after Phase 2)
 
-- **Active Phase**: Phase 1 (Repository setup and architecture)
+- **Active Phase**: Phase 2 complete (Dataset acquisition and data engineering)
 - **Implemented**:
-  - `docs/MASTER_SPEC.md`, `AGENTS.md`, `docs/STATE.md`, `docs/DECISIONS.md`, and docs skeletons
-  - Section 5 directory layout and module docstring specifications (no stub functions outside the Typer CLI)
-  - `pyproject.toml` + `uv.lock` with `ruff`, `mypy --strict`, `pytest` configuration
-  - `configs/default.yaml` matching Section 8.13 and `src/provchain/config.py` (typed Pydantic v2 validating loader + deterministic SHA-256 hash)
-  - `src/provchain/cli.py` (Typer CLI listing all stages; unbuilt stages raise `NotImplementedError`)
-  - `tests/unit/test_config.py` and `tests/unit/test_cli.py`
-  - `Makefile`, `.env.example`, `.gitignore`, `docker/api.Dockerfile`, `docker/web.Dockerfile`, `docker-compose.yml`
-  - `web/` React 18 + TypeScript (strict) + Vite + Tailwind CSS + TanStack Query + React Router scaffold with `package-lock.json`, ESLint, and Vitest
-- **Not Yet Implemented**: Phases 2 through 8 (data ingestion, algorithms, API, dashboard pages, integration, baselines/evaluation, final docs/deployment).
-- **Host Blockers Recorded**: See `docs/DECISIONS.md` (Docker socket permission denied for unprivileged user `dk5`; CPU-only host without `nvidia-smi`; `dot` Graphviz binary not installed).
+  - Phase 1 governance, layout, `pyproject.toml` + `uv.lock`, `config.py`, `Makefile`, Dockerfiles/compose, `web/` scaffold
+  - `scripts/download_data.py`, `scripts/fetch_ground_truth.py`, `scripts/make_fixture.py`
+  - `src/provchain/data/`: `manifest.py`, `schema.py`, `views.py`, `clean.py`, `abstraction.py`, `ground_truth.py`, `quality.py`
+  - Discovered schema configs: `configs/datasets/cadets_e3.yaml`, `configs/datasets/theia_e3.yaml`
+  - Real downloaded Tier 1 datasets (git-ignored under `data/raw/`): `cadets_e3` (`36,484,667` events), `theia_e3` (`44,366,117` events)
+  - Read-only Orthrus ground truth (git-ignored under `data/ground_truth/`): PIDSMaker commit `bf446441070288bf3cfe86f4e70ffbdc6d5ae911`, 100% matched (`72/72`, `118/118`)
+  - Data-quality reports (git-ignored under `artifacts/<dataset>/profile/report.{json,md}`)
+  - Real fixture slice: `tests/fixtures/cadets_e3_slice` (`20,000` real events, `1.2 MB`)
+  - CLI wired: `provchain data download|validate|profile`
+  - Unit & integration tests: `109` unit tests + `2` real-data integration tests passing
+- **Not Yet Implemented**: Phases 3 through 8 (`windows.py`, motif mining, scoring, chains, summarisation, API, dashboard pages, streaming replay, baselines/evaluation, final docs/deployment).
+- **Host Blockers Recorded**: See `docs/DECISIONS.md` (ADR-003 Docker socket permission denied; ADR-004 CPU-only host).

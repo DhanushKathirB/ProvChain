@@ -166,22 +166,33 @@ def is_canonical_subpattern(small: _IntPattern, large: _IntPattern) -> bool:
 def _filter_closed_temporal(
     patterns: dict[_IntPattern, tuple[int, int, dict[str, int], tuple[str, ...], tuple[str, ...]]],
 ) -> dict[_IntPattern, tuple[int, int, dict[str, int], tuple[str, ...], tuple[str, ...]]]:
-    """Drop pattern ``P`` if any retained proper super-pattern ``Q`` has equal support."""
-    by_support: dict[int, list[_IntPattern]] = defaultdict(list)
-    for pat, meta in patterns.items():
-        by_support[meta[0]].append(pat)
+    """Drop pattern ``P`` if any retained proper super-pattern ``Q`` has equal support.
 
-    closed: dict[
-        _IntPattern, tuple[int, int, dict[str, int], tuple[str, ...], tuple[str, ...]]
-    ] = {}
+    Exact optimization: instead of comparing every pair of patterns in the same
+    support group, enumerate the (at most ``2^4 - 2 = 14``) proper edge subsequences
+    of each pattern ``Q``, canonicalize them, and mark any pattern present in
+    ``Q``'s support group as dominated. This reproduces the pairwise definition
+    ``exists Q: support(Q) == support(P) and P == canonical_subsequence(Q)``.
+    """
+    by_support: dict[int, set[_IntPattern]] = defaultdict(set)
     for pat, meta in patterns.items():
-        sup = meta[0]
-        if not any(
-            len(other) > len(pat) and is_canonical_subpattern(pat, other)
-            for other in by_support[sup]
-        ):
-            closed[pat] = meta
-    return closed
+        by_support[meta[0]].add(pat)
+
+    dominated: set[_IntPattern] = set()
+    for pat, meta in patterns.items():
+        m = len(pat)
+        if m <= 1:
+            continue
+        group = by_support[meta[0]]
+        if len(group) <= 1:
+            continue
+        for k in range(1, m):
+            for chosen in itertools.combinations(pat, k):
+                sub = _canonicalize_int_edges(chosen)
+                if sub in group:
+                    dominated.add(sub)
+
+    return {pat: meta for pat, meta in patterns.items() if pat not in dominated}
 
 
 def _compute_stability(
@@ -212,6 +223,40 @@ def _compute_stability(
         ts = unit_meta[uidx][2]
         folds.add(min(((ts - min_ts) * num_folds) // span, num_folds - 1))
     return len(folds), dict(sorted(day_counts.items()))
+
+
+# Embedding tuple used by Tier B growth:
+# (unit_idx, day, first_ts, last_ts, last_eid, vmap, edge_positions)
+_Embedding = tuple[int, str, int, int, str, tuple[int, ...], tuple[int, ...]]
+
+
+def _prune_dominated_embeddings(embeddings: Sequence[_Embedding]) -> list[_Embedding]:
+    """Drop embeddings that can never enable an extension another embedding cannot.
+
+    For a fixed ``(unit_idx, day, vmap)`` an embedding ``A`` dominates ``B`` when
+    ``A.first_ts >= B.first_ts`` (its ``first_ts + span`` window reaches at least as
+    far) and ``(A.last_ts, A.last_eid) <= (B.last_ts, B.last_eid)`` (it may append
+    every candidate edge ``B`` can append, in the same order). Extension candidates
+    depend only on these state fields and the node-variable map, so removing
+    dominated embeddings preserves the exact pattern set, support counts, and
+    stability counts while bounding the frontier per unit and vmap.
+    """
+    groups: dict[tuple[int, str, tuple[int, ...]], list[_Embedding]] = defaultdict(list)
+    for emb in embeddings:
+        groups[(emb[0], emb[1], emb[5])].append(emb)
+    if len(groups) == len(embeddings):
+        return list(embeddings)
+
+    kept: list[_Embedding] = []
+    for items in groups.values():
+        items.sort(key=lambda e: (-e[2], e[3], e[4]))
+        best_last: tuple[int, str] | None = None
+        for emb in items:
+            last_key = (emb[3], emb[4])
+            if best_last is None or last_key < best_last:
+                kept.append(emb)
+                best_last = last_key
+    return kept
 
 
 def _mine_single_type(task: _TypeTask) -> tuple[str, list[TemporalMotif], int, int]:
@@ -294,15 +339,18 @@ def _mine_single_type(task: _TypeTask) -> tuple[str, list[TemporalMotif], int, i
             fold_bounds=task.global_fold_bounds,
             num_folds=num_folds,
         )
-        if n_days >= task.min_days:
-            ex_units = tuple(sorted(task.unit_meta[i][1] for i in unit_ids_set)[:5])
-            first_emb = min(
-                embeddings,
-                key=lambda e: (e[1], e[2], e[4]),
-            )
-            ex_day = first_emb[1]
-            ex_eids = tuple(task.day_events[ex_day][p][1] for p in first_emb[6])
-            collected[pat] = (sup, n_days, day_counts, ex_units, ex_eids)
+        # Stability is anti-monotone under extension (child units are a subset
+        # of parent units), so an unstable pattern can never yield stable children.
+        if n_days < task.min_days:
+            return
+        ex_units = tuple(sorted(task.unit_meta[i][1] for i in unit_ids_set)[:5])
+        first_emb = min(
+            embeddings,
+            key=lambda e: (e[1], e[2], e[4]),
+        )
+        ex_day = first_emb[1]
+        ex_eids = tuple(task.day_events[ex_day][p][1] for p in first_emb[6])
+        collected[pat] = (sup, n_days, day_counts, ex_units, ex_eids)
 
         if len(pat) >= task.max_edges:
             return
@@ -370,11 +418,15 @@ def _mine_single_type(task: _TypeTask) -> tuple[str, list[TemporalMotif], int, i
 
         for child_pat in sorted(ext_groups):
             if len(ext_units[child_pat]) >= min_sup:
-                _recurse(child_pat, ext_groups[child_pat], ext_units[child_pat])
+                _recurse(
+                    child_pat,
+                    _prune_dominated_embeddings(ext_groups[child_pat]),
+                    ext_units[child_pat],
+                )
 
     for pat in sorted(init_groups):
         if len(init_units[pat]) >= min_sup:
-            _recurse(pat, init_groups[pat], init_units[pat])
+            _recurse(pat, _prune_dominated_embeddings(init_groups[pat]), init_units[pat])
 
     if task.closed_only:
         collected = _filter_closed_temporal(collected)

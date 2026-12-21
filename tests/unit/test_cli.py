@@ -48,7 +48,6 @@ def test_config_validate_fails_for_missing_file(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("args", "expected_phase"),
     [
-        (["run", "--dataset", "cadets_e3"], "Phase 3"),
         (["api"], "Phase 4"),
         (["stream", "--dataset", "cadets_e3"], "Phase 6"),
         (["eval", "--dataset", "cadets_e3"], "Phase 7"),
@@ -59,3 +58,20 @@ def test_unbuilt_stages_raise_not_implemented(args: list[str], expected_phase: s
     result = runner.invoke(app, args)
     assert isinstance(result.exception, NotImplementedError)
     assert expected_phase in str(result.exception)
+
+
+def test_run_fails_cleanly_for_missing_dataset(tmp_path: Path) -> None:
+    result = runner.invoke(
+        app,
+        [
+            "run",
+            "--dataset",
+            "missing_ds",
+            "--data-dir",
+            str(tmp_path / "data"),
+            "--artifacts-dir",
+            str(tmp_path / "artifacts"),
+        ],
+    )
+    assert result.exit_code == 1
+    assert "ERROR:" in result.output

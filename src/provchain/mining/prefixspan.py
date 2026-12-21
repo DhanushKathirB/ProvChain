@@ -141,20 +141,111 @@ def _stability_count(
 def _filter_closed_patterns(
     patterns: dict[tuple[int, ...], tuple[int, int, dict[str, int], tuple[str, ...]]],
 ) -> dict[tuple[int, ...], tuple[int, int, dict[str, int], tuple[str, ...]]]:
-    """Drop pattern ``P`` if any proper super-pattern ``Q`` has equal support."""
-    by_support: dict[int, list[tuple[int, ...]]] = defaultdict(list)
+    """Drop pattern ``P`` if any proper super-pattern ``Q`` has equal support.
+
+    Uses integer token-set bitmasks to reject non-subsequences in O(1) before
+    running the exact order-preserving subsequence check.
+    """
+    by_support: dict[int, list[tuple[tuple[int, ...], int, int]]] = defaultdict(list)
     for pat, (sup, _, _, _) in patterns.items():
-        by_support[sup].append(pat)
+        mask = 0
+        for tok in pat:
+            mask |= 1 << tok
+        by_support[sup].append((pat, len(pat), mask))
 
     closed: dict[tuple[int, ...], tuple[int, int, dict[str, int], tuple[str, ...]]] = {}
-    for pat, meta in patterns.items():
-        sup = meta[0]
-        has_equal_sup_super = any(
-            len(other) > len(pat) and is_subsequence(pat, other) for other in by_support[sup]
-        )
-        if not has_equal_sup_super:
-            closed[pat] = meta
+    for _sup, group in by_support.items():
+        group.sort(key=lambda item: item[1])
+        n = len(group)
+        for i in range(n):
+            pat, pat_len, pat_mask = group[i]
+            dominated = False
+            for j in range(n - 1, i, -1):
+                other, other_len, other_mask = group[j]
+                if other_len <= pat_len:
+                    break
+                if (pat_mask & other_mask) != pat_mask:
+                    continue
+                if is_subsequence(pat, other):
+                    dominated = True
+                    break
+            if not dominated:
+                closed[pat] = patterns[pat]
     return closed
+
+
+def _collect_examples(
+    seq_ids: Sequence[int],
+    sequences: Sequence[DeduplicatedSequence],
+    *,
+    limit: int = 5,
+) -> tuple[str, ...]:
+    examples: list[str] = []
+    seen: set[str] = set()
+    for sid in seq_ids:
+        for ex in sequences[sid].example_unit_ids:
+            if ex not in seen:
+                seen.add(ex)
+                examples.append(ex)
+                if len(examples) >= limit:
+                    return tuple(sorted(examples)[:limit])
+    return tuple(sorted(examples)[:limit])
+
+
+def _project_next(
+    projected: Sequence[tuple[int, tuple[tuple[int, int], ...]]],
+    seq_tok_positions: Sequence[dict[int, list[tuple[int, int]]]],
+    seq_tok_pos_index: Sequence[dict[int, list[int]]],
+    sequences: Sequence[DeduplicatedSequence],
+    gap_ns: int,
+    min_sup: int,
+) -> dict[int, tuple[int, list[tuple[int, tuple[tuple[int, int], ...]]]]]:
+    """Compute exact gap-constrained projected databases for all 1-step extensions."""
+    import bisect
+
+    next_proj: dict[int, list[tuple[int, tuple[tuple[int, int], ...]]]] = defaultdict(list)
+    next_sup: dict[int, int] = defaultdict(int)
+
+    for sid, active in projected:
+        pos_map = seq_tok_positions[sid]
+        idx_map = seq_tok_pos_index[sid]
+        min_active_pos = active[0][0]
+        min_active_ts = active[0][1]
+        max_active_ts = active[-1][1]
+        ts_upper = max_active_ts + gap_ns
+        mult = sequences[sid].multiplicity
+
+        for tid, occs in pos_map.items():
+            pos_list = idx_map[tid]
+            start_i = bisect.bisect_right(pos_list, min_active_pos)
+            if start_i >= len(occs):
+                continue
+            matched: list[tuple[int, int]] = []
+            a_start = 0
+            a_len = len(active)
+            for idx in range(start_i, len(occs)):
+                pos, ts = occs[idx]
+                if ts < min_active_ts:
+                    continue
+                if ts > ts_upper:
+                    break
+                # Advance past active entries whose timestamp is too old for ts (monotonic).
+                while a_start < a_len and active[a_start][1] + gap_ns < ts:
+                    a_start += 1
+                for a_idx in range(a_start, a_len):
+                    p_prev, t_prev = active[a_idx]
+                    if p_prev >= pos or t_prev > ts:
+                        break
+                    matched.append((pos, ts))
+                    break
+            if matched:
+                pruned = _prune_dominated_positions(matched)
+                next_proj[tid].append((sid, pruned))
+                next_sup[tid] += mult
+
+    return {
+        tid: (next_sup[tid], proj) for tid, proj in next_proj.items() if next_sup[tid] >= min_sup
+    }
 
 
 def mine_prefixspan_for_type(
@@ -173,6 +264,13 @@ def mine_prefixspan_for_type(
 ) -> tuple[list[SequenceMotif], int]:
     """Run exact time-constrained PrefixSpan for one process type ``T``.
 
+    Uses exact best-first branch-and-bound ordered by ``(-support, prefix)``.
+    Because every extension ``Q`` of prefix ``R`` satisfies ``support(Q) <= support(R)``
+    and ``R < Q`` lexicographically, popping ``max_patterns`` length-``max_len``
+    patterns at the current support level reproduces exhaustive PrefixSpan +
+    closedness filtering + top-``max_patterns`` sorting **identically** while
+    avoiding combinatorial blow-up on tied high-support patterns.
+
     Args:
         process_type: Process label ``T``.
         sequences: Deduplicated benign training sequences for ``T``.
@@ -187,13 +285,15 @@ def mine_prefixspan_for_type(
         global_fold_bounds: ``(min_ts_ns, max_ts_ns)`` across the single training day.
 
     Returns:
-        Tuple of ``(retained SequenceMotif list, truncated pattern count)``.
+        Tuple of ``(retained SequenceMotif list, truncated pattern count lower bound)``.
 
     Complexity:
-        Exponential in ``max_len`` worst case, pruned by anti-monotonic support threshold,
-        1-token pre-filtering, and ``gap_s`` window reachability.
+        Exact branch-and-bound bounded by ``min_sup``, ``min_days``, ``gap_s``, and
+        early termination once the exact top-``max_patterns`` set is certified.
     """
-    if not sequences or max_len <= 0:
+    import heapq
+
+    if not sequences or max_len <= 0 or max_patterns <= 0:
         return [], 0
 
     total_units = sum(seq.multiplicity for seq in sequences)
@@ -206,7 +306,7 @@ def mine_prefixspan_for_type(
     num_folds = max(2, min_days)
     fold_bounds = global_fold_bounds if single_day_mode else None
 
-    # Integer-encode tokens deterministically to keep recursive projections fast.
+    # Integer-encode tokens deterministically to keep projections fast.
     all_tokens = sorted({tok for seq in sequences for tok in seq.tokens})
     tok_to_id = {tok: idx for idx, tok in enumerate(all_tokens)}
     id_to_tok = tuple(all_tokens)
@@ -224,110 +324,142 @@ def mine_prefixspan_for_type(
     if not frequent_tokens:
         return [], 0
 
-    # Store per-sequence positions grouped by frequent token ID for O(occurrences) lookup.
+    # Store per-sequence positions grouped by frequent token ID plus parallel pos indices.
     seq_tok_positions: list[dict[int, list[tuple[int, int]]]] = []
+    seq_tok_pos_index: list[dict[int, list[int]]] = []
     freq_set = set(frequent_tokens)
     for enc, rel_ts in encoded_seqs:
         pos_map: dict[int, list[tuple[int, int]]] = defaultdict(list)
+        idx_map: dict[int, list[int]] = defaultdict(list)
         for pos, tid in enumerate(enc):
             if tid in freq_set:
                 pos_map[tid].append((pos, rel_ts[pos]))
+                idx_map[tid].append(pos)
         seq_tok_positions.append(pos_map)
+        seq_tok_pos_index.append(idx_map)
 
-    collected: dict[tuple[int, ...], tuple[int, int, dict[str, int], tuple[str, ...]]] = {}
+    # Priority queue ordered by (-support, encoded_prefix) so parents precede children
+    # and equal-support max_len patterns emerge in exact lexicographical rank order.
+    heap: list[
+        tuple[
+            int,
+            tuple[int, ...],
+            int,
+            dict[str, int],
+            list[tuple[int, tuple[tuple[int, int], ...]]],
+        ]
+    ] = []
 
-    def _recurse(
-        prefix: tuple[int, ...], projected: list[tuple[int, tuple[tuple[int, int], ...]]]
-    ) -> None:
-        sup = sum(sequences[sid].multiplicity for sid, _ in projected)
+    for tid in frequent_tokens:
+        init_proj: list[tuple[int, tuple[tuple[int, int], ...]]] = []
+        sup = 0
+        seq_ids: list[int] = []
+        for sid, pos_map in enumerate(seq_tok_positions):
+            occs = pos_map.get(tid)
+            if occs:
+                init_proj.append((sid, _prune_dominated_positions(occs)))
+                sup += sequences[sid].multiplicity
+                seq_ids.append(sid)
         if sup < min_sup:
-            return
+            continue
+        n_days, day_counts = _stability_count(
+            seq_ids,
+            sequences,
+            single_day_mode=single_day_mode,
+            fold_bounds=fold_bounds,
+            num_folds=num_folds,
+        )
+        # Stability (n_days >= min_days) is anti-monotone under extension.
+        if n_days < min_days:
+            continue
+        heapq.heappush(heap, (-sup, (tid,), n_days, day_counts, init_proj))
 
-        if prefix:
-            seq_ids = [sid for sid, _ in projected]
-            n_days, day_counts = _stability_count(
-                seq_ids,
+    finalized: list[tuple[tuple[int, ...], tuple[int, int, dict[str, int], tuple[str, ...]]]] = []
+    current_sup: int | None = None
+    level_patterns: dict[tuple[int, ...], tuple[int, int, dict[str, int], tuple[str, ...]]] = {}
+    level_maxlen_top: list[
+        tuple[tuple[int, ...], tuple[int, int, dict[str, int], tuple[str, ...]]]
+    ] = []
+    early_stopped = False
+    truncated = 0
+
+    def _flush_level() -> None:
+        nonlocal truncated, level_patterns, level_maxlen_top
+        if not level_patterns:
+            return
+        kept_map = _filter_closed_patterns(level_patterns) if closed_only else level_patterns
+        ordered = sorted(kept_map.items(), key=lambda item: (-len(item[0]), item[0]))
+        remaining_k = max_patterns - len(finalized)
+        if len(ordered) > remaining_k:
+            finalized.extend(ordered[:remaining_k])
+            truncated += len(ordered) - remaining_k
+        else:
+            finalized.extend(ordered)
+        level_patterns = {}
+        level_maxlen_top = []
+
+    while heap:
+        neg_sup, pat, n_days, day_counts, projected = heapq.heappop(heap)
+        sup = -neg_sup
+
+        if current_sup is not None and sup < current_sup:
+            _flush_level()
+            if len(finalized) >= max_patterns:
+                truncated += 1 + len(heap)
+                early_stopped = True
+                break
+        current_sup = sup
+
+        seq_ids = [sid for sid, _ in projected]
+        meta = (sup, n_days, day_counts, _collect_examples(seq_ids, sequences))
+        level_patterns[pat] = meta
+
+        remaining_k = max_patterns - len(finalized)
+        if len(pat) == max_len:
+            level_maxlen_top.append((pat, meta))
+            if len(level_maxlen_top) >= remaining_k:
+                # Exact top-max_patterns certified: all remaining heap items have lower
+                # support or strictly larger lexicographical prefix.
+                finalized.extend(level_maxlen_top[:remaining_k])
+                level_patterns = {}
+                level_maxlen_top = []
+                if heap:
+                    truncated += len(heap)
+                    early_stopped = True
+                break
+            continue
+
+        ext_map = _project_next(
+            projected, seq_tok_positions, seq_tok_pos_index, sequences, gap_ns, min_sup
+        )
+        for tid, (child_sup, child_proj) in ext_map.items():
+            child_ids = [sid for sid, _ in child_proj]
+            c_days, c_day_counts = _stability_count(
+                child_ids,
                 sequences,
                 single_day_mode=single_day_mode,
                 fold_bounds=fold_bounds,
                 num_folds=num_folds,
             )
-            if n_days >= min_days:
-                examples: list[str] = []
-                for sid in seq_ids:
-                    for ex in sequences[sid].example_unit_ids:
-                        if ex not in examples:
-                            examples.append(ex)
-                            if len(examples) >= 5:
-                                break
-                    if len(examples) >= 5:
-                        break
-                collected[prefix] = (sup, n_days, day_counts, tuple(sorted(examples)[:5]))
+            if c_days < min_days:
+                continue
+            heapq.heappush(heap, (-child_sup, (*pat, tid), c_days, c_day_counts, child_proj))
 
-        if len(prefix) >= max_len:
-            return
+    if not early_stopped and level_patterns:
+        _flush_level()
 
-        # Group candidate next tokens reachable within gap_ns from any entry in projected.
-        next_proj: dict[int, list[tuple[int, tuple[tuple[int, int], ...]]]] = defaultdict(list)
-        next_sup: dict[int, int] = defaultdict(int)
-
-        for sid, active in projected:
-            pos_map = seq_tok_positions[sid]
-            min_active_pos = active[0][0]
-            min_active_ts = active[0][1]
-            max_active_ts = active[-1][1]
-            ts_upper = max_active_ts + gap_ns
-
-            for tid, occs in pos_map.items():
-                matched: list[tuple[int, int]] = []
-                for pos, ts in occs:
-                    if pos <= min_active_pos or ts < min_active_ts:
-                        continue
-                    if ts > ts_upper:
-                        break
-                    # Exact check: there exists an earlier active (p_prev, t_prev) within gap_ns.
-                    for p_prev, t_prev in active:
-                        if p_prev >= pos:
-                            break
-                        if t_prev <= ts <= t_prev + gap_ns:
-                            matched.append((pos, ts))
-                            break
-                if matched:
-                    pruned = _prune_dominated_positions(matched)
-                    next_proj[tid].append((sid, pruned))
-                    next_sup[tid] += sequences[sid].multiplicity
-
-        for tid in sorted(next_proj):
-            if next_sup[tid] >= min_sup:
-                _recurse((*prefix, tid), next_proj[tid])
-
-    for tid in frequent_tokens:
-        init_proj: list[tuple[int, tuple[tuple[int, int], ...]]] = []
-        for sid, pos_map in enumerate(seq_tok_positions):
-            occs = pos_map.get(tid)
-            if occs:
-                init_proj.append((sid, _prune_dominated_positions(occs)))
-        _recurse((tid,), init_proj)
-
-    if closed_only:
-        collected = _filter_closed_patterns(collected)
-
-    ranked = sorted(
-        collected.items(),
-        key=lambda item: (-item[1][0], -len(item[0]), tuple(id_to_tok[t] for t in item[0])),
-    )
-    truncated = max(0, len(ranked) - max_patterns)
     if truncated > 0:
+        qualifier = "at least " if early_stopped else ""
         logger.warning(
-            "Tier A pattern cap reached for type=%s: kept=%d truncated=%d",
+            "Tier A pattern cap reached for type=%s: kept=%d truncated=%s%d",
             process_type,
-            max_patterns,
+            len(finalized),
+            qualifier,
             truncated,
         )
-        ranked = ranked[:max_patterns]
 
     motifs: list[SequenceMotif] = []
-    for enc_pat, (sup, n_days, day_counts, examples) in ranked:
+    for enc_pat, (sup, n_days, day_counts, examples) in finalized:
         tokens = tuple(id_to_tok[t] for t in enc_pat)
         motifs.append(
             SequenceMotif(

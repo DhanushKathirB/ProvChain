@@ -314,12 +314,66 @@ def run_cmd(
     ] = Path("configs/default.yaml"),
     limit_days: Annotated[
         int | None,
-        typer.Option("--limit-days", help="Optional limit on number of days to process."),
+        typer.Option(
+            "--limit-days",
+            help="Cap training days to N (calibrates on 1 val day, scores 1 test day).",
+        ),
+    ] = None,
+    data_dir: Annotated[Path, typer.Option("--data-dir", help="Base data directory.")] = Path(
+        "data"
+    ),
+    artifacts_dir: Annotated[
+        Path,
+        typer.Option("--artifacts-dir", help="Output artifacts directory."),
+    ] = Path("artifacts"),
+    run_id: Annotated[
+        str | None,
+        typer.Option("--run-id", help="Optional explicit run identifier."),
     ] = None,
 ) -> None:
-    """Run the end-to-end mining, scoring, chaining, and summarisation pipeline (Phase 3)."""
-    del dataset, config, limit_days
-    _not_implemented("run", "Phase 3")
+    """Run the end-to-end mining, scoring, chaining, and summarisation pipeline."""
+    from provchain.pipeline import run_pipeline
+
+    _configure_logging()
+    folder = _resolve_dataset_folder(dataset)
+    dataset_dir = data_dir / "raw" / folder
+    gt_dir = data_dir / "ground_truth" / folder
+    registry_path = artifacts_dir / "registry.duckdb"
+    try:
+        cfg = load_config(config)
+        out = run_pipeline(
+            folder,
+            cfg,
+            dataset_dir=dataset_dir,
+            gt_dir=gt_dir,
+            artifacts_dir=artifacts_dir,
+            registry_path=registry_path,
+            run_id=run_id,
+            limit_days=limit_days,
+        )
+    except (ConfigError, ManifestError, SchemaError, FileNotFoundError, ValueError) as exc:
+        typer.echo(f"ERROR: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+
+    typer.echo(
+        json.dumps(
+            {
+                "run_id": out.run_id,
+                "dataset": out.dataset,
+                "artifacts_dir": out.artifacts_dir.as_posix(),
+                "registry_path": out.registry_path.as_posix(),
+                "config_hash": out.config_hash,
+                "data_manifest_hash": out.data_manifest_hash,
+                "motif_catalogue_sha256": out.motif_catalogue_sha256,
+                "alerts_json_sha256": out.alerts_json_sha256,
+                "total_motifs": out.total_motifs,
+                "total_alerts": out.total_alerts,
+                "total_chains": out.total_chains,
+                "reason_completeness": out.reason_completeness,
+            },
+            indent=2,
+        )
+    )
 
 
 @app.command("api")
